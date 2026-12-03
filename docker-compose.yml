@@ -1,0 +1,152 @@
+name: ticketing
+
+x-secdist: &secdist >-
+  {"rabbitmq_settings": {"rabbit": {"hosts": ["rabbitmq"], "port": 5672,
+   "login": "ticketing", "password": "ticketing", "vhost": "/"}},
+   "redis_settings": {"cache": {"password": "", "shards": [{"name": "shard0"}],
+   "sentinels": [{"host": "redis", "port": 6379}]}}}
+
+x-service: &service
+  image: ticketing-services
+  build:
+    context: .
+    dockerfile: docker/service.Dockerfile
+  restart: unless-stopped
+  depends_on:
+    postgres: {condition: service_healthy}
+    rabbitmq: {condition: service_healthy}
+    redis: {condition: service_healthy}
+
+x-env: &env
+  SECDIST_CONFIG: *secdist
+  DB_DSN: postgresql://ticketing:ticketing@postgres:5432/ticketing
+  CHAOS_PROBABILITY: ${CHAOS_PROBABILITY:-0}
+  IDEMPOTENCY_KEY: ${IDEMPOTENCY_KEY:-on}
+  RELAY_MARK_AFTER_PUBLISH: ${RELAY_MARK_AFTER_PUBLISH:-on}
+  GATE_LOCK: ${GATE_LOCK:-on}
+  CACHE: ${CACHE:-on}
+  # Сроки удержаний. По документу 600 / 300 / 600 с, хаос-тест их сокращает.
+  HOLD_TTL_SECONDS: ${HOLD_TTL_SECONDS:-600}
+  OFFER_TTL_SECONDS: ${OFFER_TTL_SECONDS:-300}
+  PAY_AFTER_ACCEPT_SECONDS: ${PAY_AFTER_ACCEPT_SECONDS:-600}
+  EXPIRY_INTERVAL_MS: ${EXPIRY_INTERVAL_MS:-5000}
+  TICKET_SECRET: ${TICKET_SECRET:-dev-ticket-secret}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: ticketing, POSTGRES_PASSWORD: ticketing, POSTGRES_DB: ticketing}
+    command: postgres -c max_connections=500
+    volumes: ["./sql:/docker-entrypoint-initdb.d:ro"]
+    ports: ["127.0.0.1:25432:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "ticketing"]
+      interval: 2s
+      retries: 90
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    environment: {RABBITMQ_DEFAULT_USER: ticketing, RABBITMQ_DEFAULT_PASS: ticketing}
+    ports: ["127.0.0.1:25673:15672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 3s
+      retries: 60
+  redis:
+    image: redis:7-alpine
+    command: redis-server --maxmemory 512mb --maxmemory-policy allkeys-lfu
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+  gateway:
+    build: ./gateway
+    environment:
+      DB_DSN: postgresql://ticketing:ticketing@postgres:5432/ticketing
+      FAIL_RATE: ${FAIL_RATE:-0}
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  # Booking: брони, места, квота и продажи, возвраты. Кэш карты мест в Redis.
+  booking:
+    <<: *service
+    command: [booking_service, booking]
+    environment: *env
+    ports: ["127.0.0.1:28080:8080"]
+  booking-relay-1:
+    <<: *service
+    command: [relay, relay-booking]
+    environment: {<<: *env, INSTANCE: booking-relay-1}
+  booking-relay-2:
+    <<: *service
+    command: [relay, relay-booking]
+    environment: {<<: *env, INSTANCE: booking-relay-2}
+
+  # Payments: списания и возвраты у провайдера, два экземпляра.
+  payments-1:
+    <<: *service
+    command: [payments_service, payments]
+    environment: *env
+  payments-2:
+    <<: *service
+    command: [payments_service, payments]
+    environment: *env
+  payments-relay-1:
+    <<: *service
+    command: [relay, relay-payments]
+    environment: {<<: *env, INSTANCE: payments-relay-1}
+  payments-relay-2:
+    <<: *service
+    command: [relay, relay-payments]
+    environment: {<<: *env, INSTANCE: payments-relay-2}
+
+  # Events: мероприятия и каталог.
+  events:
+    <<: *service
+    command: [events_service, events]
+    environment: *env
+    ports: ["127.0.0.1:28081:8080"]
+  events-relay-1:
+    <<: *service
+    command: [relay, relay-events]
+    environment: {<<: *env, INSTANCE: events-relay-1}
+  events-relay-2:
+    <<: *service
+    command: [relay, relay-events]
+    environment: {<<: *env, INSTANCE: events-relay-2}
+
+  # Waitlist: очередь ожидания, полный inbox и обработчики внутри процесса.
+  waitlist:
+    <<: *service
+    command: [waitlist_service, waitlist]
+    environment: *env
+    ports: ["127.0.0.1:28082:8080"]
+  waitlist-relay-1:
+    <<: *service
+    command: [relay, relay-waitlist]
+    environment: {<<: *env, INSTANCE: waitlist-relay-1}
+  waitlist-relay-2:
+    <<: *service
+    command: [relay, relay-waitlist]
+    environment: {<<: *env, INSTANCE: waitlist-relay-2}
+
+  # Ticketing: билеты, проход, аннулирование при возврате.
+  ticketing:
+    <<: *service
+    command: [ticketing_service, ticketing]
+    environment: *env
+    ports: ["127.0.0.1:28083:8080"]
+  ticketing-relay-1:
+    <<: *service
+    command: [relay, relay-ticketing]
+    environment: {<<: *env, INSTANCE: ticketing-relay-1}
+  ticketing-relay-2:
+    <<: *service
+    command: [relay, relay-ticketing]
+    environment: {<<: *env, INSTANCE: ticketing-relay-2}
+
+  # Notifications: заглушка уведомлений, только получает сообщения.
+  notifications:
+    <<: *service
+    command: [notifications_service, notifications]
+    environment: *env
+    ports: ["127.0.0.1:28084:8080"]

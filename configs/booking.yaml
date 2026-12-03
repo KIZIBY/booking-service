@@ -1,0 +1,107 @@
+components_manager:
+  task_processors:
+    main-task-processor:
+      worker_threads: 4
+    fs-task-processor:
+      worker_threads: 2
+  default_task_processor: main-task-processor
+  components:
+    logging:
+      fs-task-processor: fs-task-processor
+      loggers:
+        default:
+          file_path: '@stderr'
+          level: warning
+          overflow_behavior: discard
+    dynamic-config:
+      defaults:
+        POSTGRES_CONNECTION_POOL_SETTINGS:
+          postgres-db:
+            min_pool_size: 4
+            max_pool_size: 20
+            max_queue_size: 500
+        POSTGRES_DEFAULT_COMMAND_CONTROL:
+          network_timeout_ms: 5000
+          statement_timeout_ms: 4000
+    server:
+      listener:
+        port: 8080
+        task_processor: main-task-processor
+    testsuite-support: {}
+    dns-client:
+      fs-task-processor: fs-task-processor
+    default-secdist-provider:
+      environment-secrets-key: SECDIST_CONFIG
+      missing-ok: true
+      config: /app/configs/secdist.json
+    secdist: {}
+    postgres-db:
+      dbconnection#env: DB_DSN
+      blocking_task_processor: fs-task-processor
+      dns_resolver: async
+    rabbit:
+      secdist_alias: rabbit
+      min_pool_size: 2
+      max_pool_size: 5
+      max_in_flight_requests: 20
+      use_secure_connection: false
+    topology: {}
+    handler-seats:
+      path: '/events/{id}/seats'
+      method: GET
+      task_processor: main-task-processor
+    handler-stats:
+      path: '/stats'
+      method: GET
+      task_processor: main-task-processor
+    handler-sales:
+      path: '/events/{id}/sales'
+      method: GET
+      task_processor: main-task-processor
+    handler-quota:
+      path: '/events/{id}/quota'
+      method: PUT
+      task_processor: main-task-processor
+    handler-sales-open:
+      path: '/events/{id}/sales/open'
+      method: POST
+      task_processor: main-task-processor
+    handler-sales-close:
+      path: '/events/{id}/sales/close'
+      method: POST
+      task_processor: main-task-processor
+    handler-bookings:
+      path: '/bookings'
+      method: GET,POST
+      task_processor: main-task-processor
+    handler-get:
+      path: '/bookings/{id}'
+      method: GET
+      task_processor: main-task-processor
+    handler-pay:
+      path: '/bookings/{id}/pay'
+      method: POST
+      task_processor: main-task-processor
+    handler-cancel:
+      path: '/bookings/{id}/cancel'
+      method: POST
+      task_processor: main-task-processor
+    handler-refund:
+      path: '/bookings/{id}/refund'
+      method: POST
+      task_processor: main-task-processor
+    redis-cache:
+      subscribe_groups: []
+      thread_pools:
+        redis_thread_pool_size: 2
+        sentinel_thread_pool_size: 1
+      groups:
+        - config_name: cache
+          db: cache
+          sharding_strategy: RedisStandalone
+    booking:
+      cache_ttl: 5s
+    booking-consumer:
+      rabbit_name: rabbit
+      queue: booking.inbound
+      prefetch_count: 10

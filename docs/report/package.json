@@ -1,0 +1,6 @@
+{
+  "name": "ticketing-report",
+  "private": true,
+  "description": "Сборка отчёта по темам 8-10 в docx из docs/event_catalog.md и README.md",
+  "dependencies": { "docx": "^9.0.0" }
+}

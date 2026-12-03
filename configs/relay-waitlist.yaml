@@ -1,0 +1,56 @@
+components_manager:
+  task_processors:
+    main-task-processor:
+      worker_threads: 4
+    fs-task-processor:
+      worker_threads: 2
+  default_task_processor: main-task-processor
+  components:
+    logging:
+      fs-task-processor: fs-task-processor
+      loggers:
+        default:
+          file_path: '@stderr'
+          level: warning
+          overflow_behavior: discard
+    dynamic-config:
+      defaults:
+        POSTGRES_CONNECTION_POOL_SETTINGS:
+          postgres-db:
+            min_pool_size: 4
+            max_pool_size: 20
+            max_queue_size: 500
+        POSTGRES_DEFAULT_COMMAND_CONTROL:
+          network_timeout_ms: 5000
+          statement_timeout_ms: 4000
+    server:
+      listener:
+        port: 8080
+        task_processor: main-task-processor
+    testsuite-support: {}
+    dns-client:
+      fs-task-processor: fs-task-processor
+    default-secdist-provider:
+      environment-secrets-key: SECDIST_CONFIG
+      missing-ok: true
+      config: /app/configs/secdist.json
+    secdist: {}
+    postgres-db:
+      dbconnection#env: DB_DSN
+      blocking_task_processor: fs-task-processor
+      dns_resolver: async
+    rabbit:
+      secdist_alias: rabbit
+      min_pool_size: 2
+      max_pool_size: 5
+      max_in_flight_requests: 20
+      use_secure_connection: false
+    topology: {}
+    relay:
+      schema: waitlist
+      cluster: postgres-db
+      table: waitlist.distlock
+      lockname: relay
+      lock-ttl: 3s
+      pg-timeout: 1s
+      restart-delay: 500ms
